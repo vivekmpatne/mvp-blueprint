@@ -2,19 +2,21 @@ import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { buildTopologyGraph, filterTopologyNodes, getNeighborIds, type TopologyAlert, type TopologyEndpoint, type TopologyMeasurement, type TopologyNodeStatus, type TopologyNodeType } from "@/lib/nexus/topology";
+import { buildTopologyGraph, filterTopologyNodes, getNeighborIds, TOPOLOGY_NETWORKS, type TopologyAlert, type TopologyEndpoint, type TopologyMeasurement, type TopologyNetworkId, type TopologyNodeStatus, type TopologyNodeType } from "@/lib/nexus/topology";
 
 type Props = { endpoints: TopologyEndpoint[]; measurements: TopologyMeasurement[]; alerts: TopologyAlert[]; onSelectEndpoint: (id: string) => void; onAcknowledge?: (alert: TopologyAlert) => void; onInvestigateRca?: (nodeId: string, endpointId?: string) => void; selectedNodeId?: string | null; onSelectNode?: (id: string | null) => void };
 const statusClass: Record<TopologyNodeStatus, string> = { healthy: "text-online", warning: "text-warn", critical: "text-offline", offline: "text-offline", unknown: "text-muted-foreground" };
 
 export function NetworkTopology({ endpoints, measurements, alerts, onSelectEndpoint, onAcknowledge, onInvestigateRca, selectedNodeId, onSelectNode }: Props) {
-  const graph = useMemo(() => buildTopologyGraph(endpoints, measurements, alerts), [endpoints, measurements, alerts]);
+  const [activeNetworkId, setActiveNetworkId] = useState<TopologyNetworkId>("enterprise-dc");
+  const graph = useMemo(() => buildTopologyGraph(endpoints, measurements, alerts, activeNetworkId), [endpoints, measurements, alerts, activeNetworkId]);
   const [query, setQuery] = useState(""); const [type, setType] = useState<TopologyNodeType | "all">("all"); const [status, setStatus] = useState<TopologyNodeStatus | "all">("all");
   const [internalSelected, setInternalSelected] = useState<string | null>(null); const selected = selectedNodeId !== undefined ? selectedNodeId : internalSelected; const handleSelectNode = (id: string | null) => { setInternalSelected(id); onSelectNode?.(id); }; const [zoom, setZoom] = useState(1); const [offset, setOffset] = useState({ x: 0, y: 0 });
   const shown = filterTopologyNodes(graph.nodes, { query, type, status }); const focus = selected ? getNeighborIds(selected, graph.edges) : null; const node = graph.nodes.find((item) => item.id === selected || item.endpointId === selected);
   const edgeTone = (value: string) => value === "healthy" ? "stroke-online" : value === "warning" ? "stroke-warn" : value === "critical" ? "stroke-offline" : "stroke-muted";
   return <section className="grid min-h-[640px] grid-cols-1 border border-border bg-background xl:grid-cols-[1fr_300px]">
     <div className="min-w-0 p-4">
+      <div className="mb-2 flex flex-wrap gap-2">{TOPOLOGY_NETWORKS.map((network) => <Button key={network.id} size="sm" variant={activeNetworkId === network.id ? "default" : "outline"} onClick={() => { setActiveNetworkId(network.id); setZoom(1); setOffset({ x: 0, y: 0 }); handleSelectNode(null); }}>{network.name}</Button>)}</div><p className="mb-3 text-xs text-muted-foreground">{TOPOLOGY_NETWORKS.find((network) => network.id === activeNetworkId)?.description} · Nodes: {graph.nodes.length} · Monitored links: {graph.edges.filter((edge) => edge.monitored).length} · Fabric latency: {graph.edges.length ? (graph.edges.reduce((sum, edge) => sum + (edge.latency_ms ?? 0), 0) / graph.edges.length).toFixed(1) : "0.0"} ms</p>
       <div className="mb-4 flex flex-wrap items-center gap-2"><Input aria-label="Search topology" placeholder="Search name or IP" value={query} onChange={(e) => setQuery(e.target.value)} className="h-8 max-w-56" />
         <select aria-label="Device type" className="h-8 border border-border bg-background px-2" value={type} onChange={(e) => setType(e.target.value as typeof type)}>{["all", "router", "switch", "firewall", "server", "endpoint"].map((item) => <option key={item}>{item}</option>)}</select>
         <select aria-label="Node status" className="h-8 border border-border bg-background px-2" value={status} onChange={(e) => setStatus(e.target.value as typeof status)}>{["all", "healthy", "warning", "critical", "offline", "unknown"].map((item) => <option key={item}>{item}</option>)}</select>

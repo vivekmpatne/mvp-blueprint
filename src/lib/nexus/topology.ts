@@ -70,6 +70,14 @@ export type TopologyFilters = {
   type?: TopologyNodeType | "all";
   status?: TopologyNodeStatus | "all";
 };
+export type TopologyNetworkId = "enterprise-dc" | "global-wan" | "k8s-mesh" | "edge-cdn";
+export type TopologyNetworkMeta = { id: TopologyNetworkId; name: string; description: string; category: string; nodeCount: number };
+export const TOPOLOGY_NETWORKS: TopologyNetworkMeta[] = [
+  { id: "enterprise-dc", name: "Enterprise Hybrid DC", description: "Core Datacenter, Perimeter Security, Distribution Tier, and Internal Services", category: "Datacenter", nodeCount: 12 },
+  { id: "global-wan", name: "Global SD-WAN Fabric", description: "Multi-Region Backbone connecting Frankfurt Hub, Mumbai Branch, US-East & APAC", category: "WAN / SD-WAN", nodeCount: 9 },
+  { id: "k8s-mesh", name: "Cloud Kubernetes Mesh", description: "Ingress Gateway, Envoy Service Mesh, Microservice Pods & Clustered Data Shards", category: "Cloud Native", nodeCount: 9 },
+  { id: "edge-cdn", name: "Edge CDN & Security", description: "Global Anycast DNS, WAF/DDoS Shield, Edge PoPs, and Origin Shield Cluster", category: "Edge & Security", nodeCount: 9 },
+];
 
 type SeedNode = Omit<TopologyNode, "status" | "endpointId" | "monitored" | "alertSeverity" | "availability" | "latency_ms" | "lastCheckedAt"> & {
   endpointMatchers?: RegExp[];
@@ -160,14 +168,21 @@ export function buildTopologyGraph(
   endpoints: TopologyEndpoint[],
   measurements: TopologyMeasurement[],
   alerts: TopologyAlert[] = [],
+  networkId: TopologyNetworkId = "enterprise-dc",
 ): TopologyGraph {
+  const alternate: Record<Exclude<TopologyNetworkId, "enterprise-dc">, Array<[string, string, TopologyNodeType, string, RegExp[]?]>> = {
+    "global-wan": [["wan-backbone","Global Backbone Router","router","203.0.113.1"],["frankfurt-hub","Frankfurt Transit Hub","router","10.10.0.1",[/frankfurt|edge gateway/i]],["mumbai-branch","Mumbai Branch VPN","router","192.168.10.1",[/branch vpn|mumbai/i]],["us-east-gateway","US-East DC Gateway","router","10.20.0.1"],["tokyo-pop","APAC Tokyo PoP","router","10.30.0.1"],["london-gateway","London Gateway","router","10.40.0.1"],["hq-vpn","Corporate HQ VPN","router","192.168.1.1"],["sydney-edge","Sydney Regional Edge","router","10.50.0.1"],["cloud-direct","Cloud Direct Connect","router","172.16.0.1"]],
+    "k8s-mesh": [["cloud-ingress","Cloud Ingress LB","router","10.100.0.1"],["envoy-controller","Ingress Envoy Controller","server","10.100.0.10"],["core-api","Core API Pod Fleet","server","10.100.1.10",[/core api/i]],["payments-cluster","Payments Cluster Pods","server","10.100.1.20",[/payments/i]],["auth-pods","Auth Service Pods","server","10.100.1.30",[/auth service/i]],["kafka-broker","Event Stream Broker / Kafka","server","10.100.2.10"],["redis-mesh","Redis Mesh Cache","server","10.100.2.20"],["postgres-primary","Postgres Primary Shard","server","10.100.3.10"],["postgres-replica","Postgres Read Replica","server","10.100.3.11"]],
+    "edge-cdn": [["anycast-dns","Anycast Global DNS","router","1.1.1.1"],["edge-waf","Cloudflare / Edge WAF","firewall","104.16.0.1"],["frankfurt-pop","Frankfurt Edge PoP","router","195.122.0.1"],["mumbai-pop","Mumbai Edge PoP","router","103.21.0.1"],["new-york-pop","New York Edge PoP","router","198.41.0.1"],["singapore-pop","Singapore Edge PoP","router","103.22.0.1"],["origin-shield","Origin Shield Proxy","server","10.0.0.5"],["core-origin","Core App Origin","server","10.0.2.10",[/core api/i]],["mail-origin","Legacy Mail Server","server","10.0.2.25",[/mail relay|legacy/i]]],
+  };
+  const networkSeeds: SeedNode[] = networkId === "enterprise-dc" ? seedNodes : alternate[networkId].map(([id,name,type,ip,matchers], index) => ({ id, name, type, ip, position: { x: 180 + (index % 4) * 220, y: 110 + Math.floor(index / 4) * 170 }, metadata: { site: TOPOLOGY_NETWORKS.find((network) => network.id === networkId)?.category ?? "Demo" }, ...(matchers ? { endpointMatchers: matchers } : {}) }));
   const remaining = endpoints.slice();
-  const nodes: TopologyNode[] = seedNodes.map((seed) => {
+  const nodes: TopologyNode[] = networkSeeds.map((seed) => {
     const index = seed.endpointMatchers?.findIndex((matcher) => remaining.some((endpoint) => matcher.test(endpoint.name))) ?? -1;
     const endpoint = index < 0 ? undefined : remaining.find((candidate) => seed.endpointMatchers?.[index]?.test(candidate.name));
     if (endpoint) remaining.splice(remaining.indexOf(endpoint), 1);
     const snapshot = endpoint ? endpointSnapshot(endpoint, measurements, alerts) : null;
-    const baseline = !endpoint ? syntheticBaselines[seed.id] : undefined;
+    const baseline = !endpoint ? syntheticBaselines[seed.id] ?? { status: "healthy" as const, latency_ms: .4 + (seed.position.x % 12) / 10, availability: 99.95, throughput_mbps: 1800 + (seed.position.y % 3000), packet_rate_pps: 85000 + seed.position.x * 100, cpu_pct: 28 + (seed.position.y % 35), interface_type: networkId === "k8s-mesh" ? "40GbE vSwitch / mTLS" : networkId === "edge-cdn" ? "Anycast Fabric" : "10GbE Leased Line" } : undefined;
     return {
       ...seed,
       status: snapshot?.status ?? baseline?.status ?? "unknown",
@@ -206,7 +221,7 @@ export function buildTopologyGraph(
 
   const byId = new Map(nodes.map((node) => [node.id, node]));
   const byEndpoint = new Map(endpoints.map((endpoint) => [endpoint.id, endpoint]));
-  const edgePairs: Array<[string, string, (string | undefined)?]> = [
+  const edgePairs: Array<[string, string, (string | undefined)?]> = networkId === "enterprise-dc" ? [
     ["wan-uplink", "core-gateway", byId.get("core-gateway")?.endpointId],
     ["core-gateway", "perimeter-firewall"],
     ["wan-uplink", "branch-vpn-mum", byId.get("branch-vpn-mum")?.endpointId],
@@ -218,7 +233,7 @@ export function buildTopologyGraph(
     ["distribution-switch-02", "legacy-mail-relay", byId.get("legacy-mail-relay")?.endpointId],
     ["core-api", "database-primary"],
     ["core-api", "internal-cache"],
-  ];
+  ] : networkSeeds.slice(1).map((seed, index) => [networkSeeds[index]!.id, seed.id, byId.get(seed.id)?.endpointId]);
   const extraNodes = nodes.filter((node) => node.type === "endpoint");
   extraNodes.forEach((node, index) => edgePairs.push([index % 2 ? "distribution-switch-02" : "distribution-switch-01", node.id, node.endpointId]));
   const edges = edgePairs.flatMap(([sourceId, targetId, endpointId]) => {
