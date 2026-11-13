@@ -189,7 +189,7 @@ export function buildTopologyGraph(
 
   const byId = new Map(nodes.map((node) => [node.id, node]));
   const byEndpoint = new Map(endpoints.map((endpoint) => [endpoint.id, endpoint]));
-  const edgePairs: Array<[string, string, string?]> = [
+  const edgePairs: Array<[string, string, (string | undefined)?]> = [
     ["wan-uplink", "core-gateway", byId.get("core-gateway")?.endpointId],
     ["core-gateway", "perimeter-firewall"],
     ["perimeter-firewall", "distribution-switch-01"],
