@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { availability, latencyStats, packetLoss, failureRate, classify, type Measurement } from "./metrics";
+import { availability, latencyStats, packetLoss, failureRate, classify, downtimeInWindow, formatDuration, type Measurement } from "./metrics";
 import { simulate } from "./simulation";
 import { isForbiddenHost } from "./validation";
 
@@ -16,6 +16,19 @@ describe("telemetry rules", () => {
     expect(failureRate(ms)).toBe(100);
   });
   it("paused overrides status", () => expect(classify(false, m({}))).toBe("paused"));
+  it("estimates and clips downtime to the selected window", () => {
+    const ms = [
+      m({ timestamp: "2026-01-01T00:00:00Z", success: false }),
+      m({ timestamp: "2026-01-01T00:01:00Z", success: false }),
+      m({ timestamp: "2026-01-01T00:02:00Z", success: true }),
+    ];
+    expect(downtimeInWindow(ms, Date.parse("2026-01-01T00:00:30Z"), Date.parse("2026-01-01T00:03:00Z"), 60_000)).toBe(90_000);
+  });
+  it("caps an ongoing outage at one expected probe interval", () => {
+    const ms = [m({ timestamp: "2026-01-01T00:00:00Z", success: false })];
+    expect(downtimeInWindow(ms, Date.parse("2025-12-31T00:00:00Z"), Date.parse("2026-01-01T01:00:00Z"), 60_000)).toBe(60_000);
+  });
+  it("formats SLA downtime compactly", () => expect(formatDuration(134_000)).toBe("2m 14s"));
   it("simulation is deterministic and failures have null latency", () => {
     const at = new Date("2026-01-01T00:00:00Z");
     expect(simulate("a", "icmp", "steady", at)).toEqual(simulate("a", "icmp", "steady", at));

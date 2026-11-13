@@ -46,6 +46,54 @@ export function failureRate(ms: Measurement[]): number | null {
   return (req.filter((m) => !m.success).length / req.length) * 100;
 }
 
+/** Estimates sampled downtime from failed probes, clipped to the requested window. */
+export function downtimeInWindow(
+  ms: Measurement[],
+  windowStart: number,
+  windowEnd: number,
+  expectedIntervalMs: number,
+): number {
+  const samples = ms
+    .map((measurement) => ({ measurement, timestamp: Date.parse(measurement.timestamp) }))
+    .filter(({ timestamp }) => Number.isFinite(timestamp) && timestamp <= windowEnd)
+    .sort((a, b) => a.timestamp - b.timestamp);
+  let outageStart: number | null = null;
+  let lastFailure = 0;
+  let downtime = 0;
+
+  const addInterval = (start: number, end: number) => {
+    downtime += Math.max(0, Math.min(end, windowEnd) - Math.max(start, windowStart));
+  };
+
+  for (const sample of samples) {
+    if (!sample.measurement.success) {
+      if (outageStart === null) outageStart = sample.timestamp;
+      lastFailure = sample.timestamp;
+    } else if (outageStart !== null) {
+      addInterval(outageStart, Math.min(sample.timestamp, lastFailure + expectedIntervalMs));
+      outageStart = null;
+    }
+  }
+
+  if (outageStart !== null) {
+    addInterval(outageStart, Math.min(windowEnd, lastFailure + expectedIntervalMs));
+  }
+  return downtime;
+}
+
+export function formatDuration(durationMs: number): string {
+  const totalSeconds = Math.floor(Math.max(0, durationMs) / 1000);
+  if (totalSeconds === 0) return "0s";
+  const days = Math.floor(totalSeconds / 86400);
+  const hours = Math.floor((totalSeconds % 86400) / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  if (days) return `${days}d ${hours}h ${minutes}m`;
+  if (hours) return `${hours}h ${minutes}m ${seconds}s`;
+  if (minutes) return `${minutes}m ${seconds}s`;
+  return `${seconds}s`;
+}
+
 export type Status = "online" | "offline" | "unknown" | "paused";
 export function classify(enabled: boolean, latest: Measurement | undefined): Status {
   if (!enabled) return "paused";
