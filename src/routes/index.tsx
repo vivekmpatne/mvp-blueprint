@@ -269,7 +269,7 @@ function Dashboard() {
     <div className="min-h-screen bg-background font-sans text-[13.5px] text-foreground">
       <header className="flex flex-wrap items-center gap-4 border-b border-border px-6 py-3">
         <div className="flex items-baseline gap-3">
-          <span className="font-display text-lg font-semibold tracking-tight">NEXUS</span>
+          <span className="bg-gradient-to-r from-primary via-accent to-primary bg-clip-text font-display text-lg font-semibold tracking-tight text-transparent">NEXUS</span>
           <span className="label-mono">NET01 / Network health instrument</span>
         </div>
         <div className="ml-auto flex flex-wrap items-center gap-3">
