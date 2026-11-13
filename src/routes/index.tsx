@@ -7,6 +7,7 @@ import { Area, AreaChart, CartesianGrid, Line, LineChart, ResponsiveContainer, T
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { ParticleWave } from "@/components/nexus/ParticleWave";
+import { ThemeToggle } from "@/components/nexus/ThemeToggle";
 import { StatusChip, SimBadge } from "@/components/nexus/StatusChip";
 import { EndpointForm } from "@/components/nexus/EndpointForm";
 import { getDashboard, saveEndpoint, setEnabled, deleteEndpoint, runNow, resolveAlert } from "@/lib/nexus/nexus.functions";
@@ -74,6 +75,7 @@ function Dashboard() {
         </div>
         <div className="ml-auto flex flex-wrap items-center gap-3">
           {anySim && <SimBadge />}
+          <ThemeToggle />
           <div className="flex border border-border" role="group" aria-label="Time window">
             {(["1h", "24h", "7d"] as Window[]).map((w) => (
               <button key={w} onClick={() => setWin(w)} className={`px-3 py-1 font-mono text-xs ${win === w ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}>{w}</button>

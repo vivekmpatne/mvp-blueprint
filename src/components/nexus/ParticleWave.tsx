@@ -10,8 +10,8 @@ export function ParticleWave({ latencies, failures }: { latencies: number[]; fai
     const c = ref.current!;
     const ctx = c.getContext("2d")!;
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const fg = getComputedStyle(document.documentElement).getPropertyValue("--foreground").trim();
-    const bad = getComputedStyle(document.documentElement).getPropertyValue("--status-offline").trim();
+    let fg = getComputedStyle(document.documentElement).getPropertyValue("--foreground").trim();
+    let bad = getComputedStyle(document.documentElement).getPropertyValue("--status-offline").trim();
     let raf = 0;
     let t = 0;
     const draw = () => {
@@ -43,7 +43,16 @@ export function ParticleWave({ latencies, failures }: { latencies: number[]; fai
       if (!reduce) { t += 0.012; raf = requestAnimationFrame(draw); }
     };
     draw();
-    return () => cancelAnimationFrame(raf);
+    const themeObserver = new MutationObserver(() => {
+      fg = getComputedStyle(document.documentElement).getPropertyValue("--foreground").trim();
+      bad = getComputedStyle(document.documentElement).getPropertyValue("--status-offline").trim();
+      if (reduce) draw();
+    });
+    themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+    return () => {
+      themeObserver.disconnect();
+      cancelAnimationFrame(raf);
+    };
   }, []);
 
   return <canvas ref={ref} className="h-full w-full" aria-label="Particle wave of recent probe latency and jitter" role="img" />;
