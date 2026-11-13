@@ -1,10 +1,37 @@
 import { getConnectedNeighbors, type TopologyAlert, type TopologyEndpoint, type TopologyGraph, type TopologyMeasurement } from "./topology";
 
 export type RcaConfidence = "high" | "medium" | "low" | "uncertain";
+export type RcaInquiry = { id: string; question: string; answer: string; evidenceSources: string[]; timestamp: string };
+export type SavedInvestigationMeta = { id: string; targetId: string; targetName: string; targetType: string; triggeredAt: string; primaryCause: string; confidence: RcaConfidence; blastRadiusCount: number };
+export const SUGGESTED_RCA_QUERIES = ["Why was the primary cause ranked #1?", "What was the latency immediately before packet loss?", "Which components are in the blast radius?", "What checks should be performed first?", "Are there any missing data sources?"];
 export type TimelineEvent = { id: string; timestamp: string; relativeOffset: string; entityName: string; entityType: string; description: string; severity: "info" | "warning" | "critical"; metricValue?: string };
 export type ImpactedNode = { id: string; name: string; type: string; role: "origin" | "downstream" | "correlated"; status: string };
 export type RankedCause = { id: string; rank: number; title: string; confidence: RcaConfidence; summary: string; supportingEvidence: string[]; contradictoryOrGaps: string[]; affectedComponents: string[]; recommendedChecks: string[] };
 export type RcaInvestigation = { id: string; targetId: string; targetName: string; targetType: string; triggeredAt: string; incidentSummary: string; impactOverview: { blastRadiusCount: number; nodes: ImpactedNode[]; summary: string }; timeline: TimelineEvent[]; rankedCauses: RankedCause[]; dataGaps: string[]; retentionNotice: string };
+export function answerRcaInquiry(investigation: RcaInvestigation, query: string): RcaInquiry {
+  const normalized = query.toLowerCase(); let answer: string; let evidenceSources: string[] = [];
+  if (/upstream|gateway|dependenc|primary cause|ranked/.test(normalized)) {
+    const upstream = investigation.timeline.find((event) => /upstream/i.test(event.description) && event.severity === "critical");
+    const target = investigation.timeline.find((event) => event.severity === "critical" && event.entityName === investigation.targetName);
+    answer = upstream && target ? `Observed upstream failure at ${upstream.timestamp} (${upstream.relativeOffset}) before target issue at ${target.timestamp}. This is chronological correlation, not proof of causation.` : investigation.rankedCauses[0]?.summary ?? "No upstream failure is directly observed in this incident.";
+    evidenceSources = [upstream?.id, target?.id, investigation.rankedCauses[0]?.id].filter((id): id is string => !!id);
+  } else if (/latency|packet|metric|before/.test(normalized)) {
+    const metrics = investigation.timeline.filter((event) => event.metricValue);
+    answer = metrics.length ? metrics.map((event) => `${event.timestamp}: ${event.entityName} — ${event.metricValue}`).join("; ") : "No latency or packet metrics are available in the incident timeline.";
+    evidenceSources = metrics.map((event) => event.id);
+  } else if (/blast|impact|affected|downstream/.test(normalized)) {
+    answer = investigation.impactOverview.nodes.length ? investigation.impactOverview.nodes.map((node) => `${node.name} (${node.role}, ${node.status})`).join("; ") : "No impacted nodes were identified from available topology and alerts.";
+    evidenceSources = investigation.impactOverview.nodes.map((node) => node.id);
+  } else if (/checks|next steps|fix|remediat/.test(normalized)) {
+    const checks = investigation.rankedCauses[0]?.recommendedChecks ?? [];
+    answer = checks.length ? checks.join("; ") : "No recommended checks can be supported. Gather more telemetry before acting.";
+    evidenceSources = investigation.rankedCauses[0] ? [investigation.rankedCauses[0].id] : [];
+  } else if (/certainty|missing|data gap|uncertain/.test(normalized)) {
+    answer = `${investigation.dataGaps.join("; ") || "No explicit data gaps recorded."} ${investigation.retentionNotice}`;
+    evidenceSources = investigation.dataGaps;
+  } else answer = `No direct telemetry or topology observation in this incident correlates with '${query}'. Check device logs or upstream monitoring directly.`;
+  return { id: `inquiry:${investigation.id}:${query}`, question: query, answer, evidenceSources, timestamp: investigation.triggeredAt };
+}
 export function generatePostmortemReport(investigation: RcaInvestigation): { markdown: string; json: string } {
   const primary = investigation.rankedCauses[0];
   const markdown = [
