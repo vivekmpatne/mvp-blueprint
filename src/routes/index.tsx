@@ -1,20 +1,41 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { queryOptions, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Plus, RefreshCw, Pause, Play, Pencil, Trash2, Search, X, Download, ChevronDown } from "lucide-react";
 import { Area, AreaChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { ParticleWave } from "@/components/nexus/ParticleWave";
 import { ThemeToggle } from "@/components/nexus/ThemeToggle";
+import { AlertRulesDialog } from "@/components/nexus/AlertRulesDialog";
 import { StatusChip, SimBadge } from "@/components/nexus/StatusChip";
 import { EndpointForm } from "@/components/nexus/EndpointForm";
 import { getDashboard, saveEndpoint, setEnabled, deleteEndpoint, runNow, resolveAlert } from "@/lib/nexus/nexus.functions";
 import { availability, classify, downtimeInWindow, failureRate, fmt, formatDuration, latencyStats, packetLoss, type CheckType, type Window } from "@/lib/nexus/metrics";
 import type { EndpointInput } from "@/lib/nexus/validation";
+import {
+  acknowledgeAlert,
+  DEFAULT_ALERT_RULES,
+  evaluateSmartAlerts,
+  formatMetric,
+  readAlertAcknowledgements,
+  readAlertRules,
+  readSmartAlerts,
+  resolveAlert as resolveSmartAlert,
+  writeAlertAcknowledgements,
+  writeAlertRules,
+  writeSmartAlerts,
+  type AlertAcknowledgements,
+  type AlertLifecycle,
+  type AlertRule,
+  type SmartAlert,
+  type SmartEndpoint,
+  type SmartSeverity,
+} from "@/lib/nexus/smartAlerts";
 
 const dashQuery = (window: Window) =>
   queryOptions({ queryKey: ["dashboard", window], queryFn: () => getDashboard({ data: { window } }), refetchInterval: 5000 });
@@ -36,6 +57,24 @@ export const Route = createFileRoute("/")({
 
 type Data = Awaited<ReturnType<typeof getDashboard>>;
 type Ep = Data["endpoints"][number];
+type AlertRow = {
+  id: string;
+  source: "smart" | "system";
+  endpoint_id: string;
+  endpoint_name: string;
+  endpoint_host: string;
+  title: string;
+  message: string;
+  severity: SmartSeverity;
+  status: "active" | "acknowledged" | "resolved";
+  lifecycle: AlertLifecycle;
+  created_at: string;
+  resolved_at: string | null;
+  smart?: SmartAlert;
+  system?: Data["alerts"][number];
+  acknowledged_at?: string | null;
+  acknowledged_by?: string | null;
+};
 type Alert = Data["alerts"][number];
 
 function Dashboard() {
@@ -48,7 +87,46 @@ function Dashboard() {
   const [search, setSearch] = useState("");
   const [protocol, setProtocol] = useState<CheckType | "all">("all");
   const [issuesOnly, setIssuesOnly] = useState(false);
+  const [rules, setRules] = useState<AlertRule[]>(DEFAULT_ALERT_RULES);
+  const [smartAlerts, setSmartAlerts] = useState<SmartAlert[]>([]);
+  const [acknowledgements, setAcknowledgements] = useState<AlertAcknowledgements>({});
+  const [smartStateReady, setSmartStateReady] = useState(false);
+  const [selectedAlertId, setSelectedAlertId] = useState<string | null>(null);
+  const smartAlertsRef = useRef<SmartAlert[]>([]);
   const refresh = () => qc.invalidateQueries({ queryKey: ["dashboard"] });
+
+  useEffect(() => {
+    const storedRules = readAlertRules();
+    const storedAlerts = readSmartAlerts();
+    smartAlertsRef.current = storedAlerts;
+    setRules(storedRules);
+    setSmartAlerts(storedAlerts);
+    setAcknowledgements(readAlertAcknowledgements());
+    try {
+      writeAlertRules(storedRules);
+    } catch (error) {
+      console.warn("Could not persist default alert rules", error);
+    }
+    setSmartStateReady(true);
+  }, []);
+
+  useEffect(() => {
+    if (!smartStateReady) return;
+    const evaluated = evaluateSmartAlerts(
+      rules,
+      data.endpoints as SmartEndpoint[],
+      data.measurements,
+      smartAlertsRef.current,
+      new Date(),
+    );
+    smartAlertsRef.current = evaluated;
+    setSmartAlerts(evaluated);
+    try {
+      writeSmartAlerts(evaluated);
+    } catch (error) {
+      console.warn("Could not persist smart alert history", error);
+    }
+  }, [smartStateReady, rules, data.endpoints, data.measurements]);
 
   const rows = useMemo(() => data.endpoints.map((ep) => {
     const ms = data.measurements.filter((m) => m.endpoint_id === ep.id);
@@ -62,7 +140,6 @@ function Dashboard() {
   const allLat = latencyStats(data.measurements);
   const allLoss = packetLoss(data.measurements);
   const recent = data.measurements.slice(-240);
-  const active = data.alerts.filter((a) => a.status === "active");
   const anySim = data.endpoints.some((e) => e.source_mode === "simulation");
   const selected = rows.find((r) => r.ep.id === inspect);
   const normalizedSearch = search.trim().toLocaleLowerCase();
@@ -75,6 +152,103 @@ function Dashboard() {
     .sort((a, b) => Number(b.issues) - Number(a.issues));
   const hasFilters = Boolean(normalizedSearch) || protocol !== "all" || issuesOnly;
   const clearFilters = () => { setSearch(""); setProtocol("all"); setIssuesOnly(false); };
+
+  const activeUnreachableRules = new Set(smartAlerts
+    .filter((alert) => alert.status !== "resolved" && alert.ruleId.startsWith("rule:default-unreachable:"))
+    .map((alert) => alert.endpoint_id));
+  const systemAlertRows: AlertRow[] = data.alerts
+    .filter((alert) => !(alert.type === "connectivity" && activeUnreachableRules.has(alert.endpoint_id)))
+    .map((alert) => {
+      const endpoint = data.endpoints.find((item) => item.id === alert.endpoint_id);
+      const ack = acknowledgements[alert.id];
+      const status = alert.status === "resolved" ? "resolved" : ack ? "acknowledged" : "active";
+      return {
+        id: alert.id,
+        source: "system",
+        endpoint_id: alert.endpoint_id,
+        endpoint_name: endpoint?.name ?? "Unknown endpoint",
+        endpoint_host: endpoint?.host ?? "",
+        title: alert.type.replaceAll("_", " "),
+        message: alert.message,
+        severity: alert.severity === "critical" ? "Critical" : alert.severity === "warning" ? "Medium" : "Info",
+        status,
+        lifecycle: status,
+        created_at: alert.created_at,
+        resolved_at: alert.resolved_at,
+        system: alert,
+        acknowledged_at: ack?.acknowledged_at ?? null,
+        acknowledged_by: ack?.acknowledged_by ?? null,
+      };
+    });
+  const smartAlertRows: AlertRow[] = smartAlerts.map((alert) => ({
+    id: alert.id,
+    source: "smart",
+    endpoint_id: alert.endpoint_id,
+    endpoint_name: alert.endpoint_name,
+    endpoint_host: alert.endpoint_host,
+    title: alert.title,
+    message: alert.message,
+    severity: alert.severity,
+    status: alert.status,
+    lifecycle: alert.lifecycle,
+    created_at: alert.created_at,
+    resolved_at: alert.resolved_at,
+    smart: alert,
+    acknowledged_at: alert.acknowledged_at,
+    acknowledged_by: alert.acknowledged_by,
+  }));
+  const alertRows = [...smartAlertRows, ...systemAlertRows].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+  const activeSmartCount = alertRows.filter((alert) => alert.status === "active").length;
+  const acknowledgedCount = alertRows.filter((alert) => alert.status === "acknowledged").length;
+  const criticalHighCount = alertRows.filter((alert) => alert.status !== "resolved" && (alert.severity === "Critical" || alert.severity === "High")).length;
+  const selectedAlert = alertRows.find((alert) => alert.id === selectedAlertId) ?? null;
+  const selectedAlertMeasurements = selectedAlert
+    ? data.measurements
+      .filter((measurement) => measurement.endpoint_id === selectedAlert.endpoint_id)
+      .slice()
+      .sort((a, b) => Math.abs(Date.parse(a.timestamp) - Date.parse(selectedAlert.created_at)) - Math.abs(Date.parse(b.timestamp) - Date.parse(selectedAlert.created_at)))
+      .slice(0, 10)
+      .sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp))
+    : [];
+  const selectedAlertTimeline = selectedAlert?.smart?.transitions ?? (selectedAlert ? [
+    { state: "active" as AlertLifecycle, at: selectedAlert.created_at },
+    ...(selectedAlert.acknowledged_at ? [{ state: "acknowledged" as AlertLifecycle, at: selectedAlert.acknowledged_at, by: selectedAlert.acknowledged_by ?? "Local user" }] : []),
+    ...(selectedAlert.resolved_at ? [{ state: "resolved" as AlertLifecycle, at: selectedAlert.resolved_at }] : []),
+  ] : []);
+
+  const updateRules = (next: AlertRule[]) => {
+    setRules(next);
+    try { writeAlertRules(next); } catch (error) { toast.error(`Could not save alert rules: ${(error as Error).message}`); }
+  };
+  const updateSmartAlerts = (next: SmartAlert[]) => {
+    smartAlertsRef.current = next;
+    setSmartAlerts(next);
+    try { writeSmartAlerts(next); } catch (error) { toast.error(`Could not save alert history: ${(error as Error).message}`); }
+  };
+  const updateAcknowledgements = (next: AlertAcknowledgements) => {
+    setAcknowledgements(next);
+    try { writeAlertAcknowledgements(next); } catch (error) { toast.error(`Could not save acknowledgement: ${(error as Error).message}`); }
+  };
+  const acknowledgeRow = (alert: AlertRow) => {
+    if (alert.status !== "active") return;
+    if (alert.smart) {
+      updateSmartAlerts(smartAlerts.map((item) => item.id === alert.id ? acknowledgeAlert(item, new Date(), "Local user") : item));
+    } else {
+      updateAcknowledgements({ ...acknowledgements, [alert.id]: { acknowledged_at: new Date().toISOString(), acknowledged_by: "Local user" } });
+    }
+  };
+  const resolveRow = async (alert: AlertRow) => {
+    if (alert.smart) {
+      updateSmartAlerts(smartAlerts.map((item) => item.id === alert.id ? resolveSmartAlert(item) : item));
+      return;
+    }
+    try {
+      await resolveAlert({ data: { id: alert.id } });
+      refresh();
+    } catch (error) {
+      toast.error(`Could not resolve alert: ${(error as Error).message}`);
+    }
+  };
 
   const onSave = async (values: EndpointInput) => {
     try {
@@ -174,20 +348,35 @@ function Dashboard() {
         </section>
 
         <section className="bg-card p-6 lg:col-span-4">
-          <div className="flex items-center justify-between"><h2 className="font-display text-base font-medium">Alerts</h2><span className="label-mono">{active.length} active</span></div>
-          <ul className="mt-4 divide-y divide-border">
-            {data.alerts.slice(0, 14).map((a) => (
-              <li key={a.id} className="py-2.5">
-                <div className="flex items-center gap-2">
-                  <span className={`font-mono text-[10px] uppercase tracking-wider ${a.status === "resolved" ? "text-unknown" : a.severity === "critical" ? "text-offline" : "text-warn"}`}>{a.status === "resolved" ? "resolved" : a.severity}</span>
-                  <span className="label-mono">{a.type.replace(/_/g, " ")}</span>
-                  {a.status === "active" && <button className="ml-auto label-mono hover:text-foreground" onClick={async () => { await resolveAlert({ data: { id: a.id } }); refresh(); }}>Ack</button>}
+          <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-display text-base font-medium">Alerts</h2><AlertRulesDialog rules={rules} endpoints={data.endpoints as SmartEndpoint[]} onChange={updateRules} /></div>
+          <div className="mt-4 grid grid-cols-3 gap-3 border-y border-border py-3">
+            <div><div className="label-mono">Active</div><div className="mt-1 font-mono text-xl">{activeSmartCount}</div></div>
+            <div><div className="label-mono">Critical / High</div><div className="mt-1 font-mono text-xl text-offline">{criticalHighCount}</div></div>
+            <div><div className="label-mono">Acknowledged</div><div className="mt-1 font-mono text-xl">{acknowledgedCount}</div></div>
+          </div>
+          <ul className="mt-2 max-h-[36rem] divide-y divide-border overflow-y-auto">
+            {alertRows.slice(0, 30).map((alert) => (
+              <li key={`${alert.source}:${alert.id}`} className="py-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge variant="outline" className={`font-mono text-[9px] uppercase ${severityClass(alert.severity)}`}>{alert.severity}</Badge>
+                  <Badge variant="outline" className={`font-mono text-[9px] uppercase ${lifecycleClass(alert.lifecycle)}`}>{alert.lifecycle}</Badge>
+                  <span className="label-mono">{alert.endpoint_name}</span>
+                  {alert.status !== "resolved" && <span className="ml-auto font-mono text-[10px] text-muted-foreground">{formatDuration(Date.now() - Date.parse(alert.created_at))}</span>}
                 </div>
-                <p className="mt-1 text-[13px]">{a.message}</p>
-                <p className="font-mono text-[11px] text-muted-foreground">{new Date(a.created_at).toLocaleString()}{a.resolved_at && ` → ${new Date(a.resolved_at).toLocaleTimeString()}`}</p>
+                <button type="button" onClick={() => setSelectedAlertId(alert.id)} className="mt-1 block w-full text-left">
+                  <span className="font-display text-sm font-medium">{alert.title}</span>
+                  <span className="mt-0.5 block line-clamp-2 text-xs text-muted-foreground">{alert.message}</span>
+                  {alert.smart?.measured != null && alert.smart.operator && alert.smart.threshold != null && alert.smart.metric !== "instability" && <span className="mt-1 block font-mono text-[10px] text-muted-foreground">Measured {formatMetric(alert.smart.metric, alert.smart.measured)} · threshold {formatMetric(alert.smart.metric, alert.smart.threshold)}</span>}
+                </button>
+                <div className="mt-2 flex items-center gap-3">
+                  <span className="font-mono text-[10px] text-muted-foreground">{new Date(alert.created_at).toLocaleString()}</span>
+                  <button type="button" onClick={() => setSelectedAlertId(alert.id)} className="ml-auto label-mono hover:text-foreground">Details</button>
+                  {alert.status === "active" && <button type="button" onClick={() => acknowledgeRow(alert)} className="label-mono text-primary hover:text-foreground">Acknowledge</button>}
+                  {alert.status !== "resolved" && <button type="button" onClick={() => void resolveRow(alert)} className="label-mono text-muted-foreground hover:text-foreground">Resolve</button>}
+                </div>
               </li>
             ))}
-            {data.alerts.length === 0 && <li className="py-6 text-muted-foreground">No incidents recorded.</li>}
+            {alertRows.length === 0 && <li className="py-6 text-center font-mono text-xs text-muted-foreground">No alerts recorded.</li>}
           </ul>
         </section>
       </main>
@@ -197,6 +386,39 @@ function Dashboard() {
       <Sheet open={!!selected} onOpenChange={(o) => !o && setInspect(null)}>
         <SheetContent className="w-full overflow-y-auto border-border bg-card sm:max-w-2xl">
           {selected && <Inspector row={selected} win={win} alerts={data.alerts} />}
+        </SheetContent>
+      </Sheet>
+
+      <Sheet open={!!selectedAlert} onOpenChange={(o) => !o && setSelectedAlertId(null)}>
+        <SheetContent className="w-full overflow-y-auto border-border bg-card sm:max-w-xl">
+          {selectedAlert && <div className="space-y-6 px-4 pb-8">
+            <SheetHeader className="px-0">
+              <div className="flex flex-wrap items-center gap-2"><Badge variant="outline" className={`font-mono text-[10px] uppercase ${severityClass(selectedAlert.severity)}`}>{selectedAlert.severity}</Badge><Badge variant="outline" className={`font-mono text-[10px] uppercase ${lifecycleClass(selectedAlert.lifecycle)}`}>{selectedAlert.lifecycle}</Badge></div>
+              <SheetTitle className="font-display text-2xl">{selectedAlert.title}</SheetTitle>
+              <p className="font-mono text-xs text-muted-foreground">{selectedAlert.endpoint_name} · {selectedAlert.endpoint_host}</p>
+            </SheetHeader>
+            <section className="border border-border bg-background p-4">
+              <h3 className="label-mono">Incident context</h3>
+              <p className="mt-2 text-sm">{selectedAlert.message}</p>
+              <p className="mt-3 font-mono text-xs text-muted-foreground">Triggered {new Date(selectedAlert.created_at).toLocaleString()}{selectedAlert.resolved_at && ` · resolved ${new Date(selectedAlert.resolved_at).toLocaleString()}`}</p>
+              {selectedAlert.smart?.measured != null && selectedAlert.smart.operator && selectedAlert.smart.threshold != null && selectedAlert.smart.metric !== "instability" && <p className="mt-2 font-mono text-xs">Measured {formatMetric(selectedAlert.smart.metric, selectedAlert.smart.measured)} {selectedAlert.smart.operator} {formatMetric(selectedAlert.smart.metric, selectedAlert.smart.threshold)}</p>}
+            </section>
+            <section>
+              <h3 className="label-mono mb-2">Lifecycle timeline</h3>
+              <ol className="space-y-2 border-l border-border pl-4">
+                {selectedAlertTimeline.map((transition, index) => <li key={`${transition.state}:${transition.at}:${index}`} className="relative"><span className="absolute -left-[1.33rem] top-1 size-2 rounded-full bg-primary" /><span className="font-mono text-xs capitalize">{transition.state}</span><span className="ml-2 font-mono text-[10px] text-muted-foreground">{new Date(transition.at).toLocaleString()}{transition.by ? ` · ${transition.by}` : ""}</span></li>)}
+              </ol>
+            </section>
+            <section>
+              <h3 className="label-mono mb-2">Probe history near event</h3>
+              {selectedAlertMeasurements.length ? <div className="overflow-x-auto border-y border-border"><table className="w-full font-mono text-[10px]"><thead><tr className="border-b border-border text-left text-muted-foreground"><th className="py-2 pr-3 font-normal">Time</th><th className="pr-3 font-normal">State</th><th className="pr-3 font-normal">Latency</th><th className="font-normal">Error</th></tr></thead><tbody>{selectedAlertMeasurements.map((measurement) => <tr key={`${selectedAlert.id}:${measurement.timestamp}`} className="border-b border-border/60"><td className="py-2 pr-3">{new Date(measurement.timestamp).toLocaleTimeString()}</td><td className={measurement.success ? "pr-3 text-online" : "pr-3 text-offline"}>{measurement.success ? "OK" : "FAIL"}</td><td className="pr-3">{measurement.latency_ms == null ? "—" : `${measurement.latency_ms.toFixed(1)}ms`}</td><td>{measurement.error_code ?? ""}</td></tr>)}</tbody></table></div> : <p className="font-mono text-xs text-muted-foreground">No recent measurements in the selected dashboard window.</p>}
+            </section>
+            <div className="flex flex-wrap gap-2">
+              {selectedAlert.status === "active" && <Button size="sm" variant="outline" onClick={() => acknowledgeRow(selectedAlert)}>Acknowledge</Button>}
+              {selectedAlert.status !== "resolved" && <Button size="sm" variant="outline" onClick={() => void resolveRow(selectedAlert)}>Resolve</Button>}
+              <Button size="sm" onClick={() => toast("RCA assistant is planned for v1.3.0.")}>Investigate with RCA</Button>
+            </div>
+          </div>}
         </SheetContent>
       </Sheet>
     </div>
@@ -213,6 +435,21 @@ function Kpi({ label, value, tone }: { label: string; value: number; tone: strin
 }
 function IconBtn({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) {
   return <button aria-label={label} title={label} onClick={onClick} className="rounded-sm p-1.5 text-muted-foreground hover:bg-secondary hover:text-foreground">{children}</button>;
+}
+
+function severityClass(severity: SmartSeverity) {
+  if (severity === "Critical") return "border-offline/40 text-offline";
+  if (severity === "High") return "border-warn/50 text-warn";
+  if (severity === "Medium") return "border-accent/60 text-accent";
+  if (severity === "Low") return "border-border text-muted-foreground";
+  return "border-primary/40 text-primary";
+}
+
+function lifecycleClass(lifecycle: AlertLifecycle) {
+  if (lifecycle === "resolved") return "border-border text-muted-foreground";
+  if (lifecycle === "acknowledged") return "border-warn/50 text-warn";
+  if (lifecycle === "reopened") return "border-primary/40 text-primary";
+  return "border-offline/40 text-offline";
 }
 
 function downloadTelemetry(ep: Ep, measurements: Data["measurements"], win: Window, format: "csv" | "json") {
@@ -285,7 +522,7 @@ function Inspector({ row, win, alerts }: { row: { ep: Ep; ms: Data["measurements
   return (
     <div className="space-y-6 px-4 pb-8">
       <SheetHeader className="px-0">
-        <div className="flex flex-wrap items-start justify-between gap-3">{exportMenu}<span className="label-mono">{ms.length} records Â· {win}</span></div>
+        <div className="flex flex-wrap items-start justify-between gap-3">{exportMenu}<span className="label-mono">{ms.length} records · {win}</span></div>
         <div className="flex items-center gap-2"><StatusChip status={row.status} />{ep.source_mode === "simulation" && <SimBadge />}</div>
         <SheetTitle className="font-display text-2xl">{ep.name}</SheetTitle>
         <p className="font-mono text-xs text-muted-foreground">{ep.check_type.toUpperCase()} · {ep.host}{ep.check_target ? ` · ${ep.check_target}` : ""} · every {ep.interval_seconds}s · timeout {ep.timeout_ms}ms{ep.source_mode === "simulation" ? ` · scenario ${ep.scenario}` : ""}</p>
