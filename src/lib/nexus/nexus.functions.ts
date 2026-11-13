@@ -19,7 +19,7 @@ export const getDashboard = createServerFn({ method: "GET" })
       if (eps.error) throw new Error(eps.error.message);
       return { endpoints: eps.data ?? [], measurements: meas.data ?? [], alerts: alerts.data ?? [], serverTime: new Date().toISOString() };
     } catch (error) {
-      if (process.env.NODE_ENV !== "development" || process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_URL) throw error;
+      if (process.env["NODE_ENV"] !== "development" || process.env["SUPABASE_SERVICE_ROLE_KEY"]) throw error;
       const now = new Date().toISOString();
       const endpoints = [
         { id: "demo-ep-1", name: "Core API (HTTP)", host: "api.nexus.sim", check_type: "http", check_target: "https://example.com", interval_seconds: 60, timeout_ms: 3000, enabled: true, source_mode: "simulation", scenario: "steady", latency_threshold_ms: 150, loss_threshold_pct: 10, last_checked_at: now, created_at: now },
