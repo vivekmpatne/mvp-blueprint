@@ -14,6 +14,9 @@ import { ThemeToggle } from "@/components/nexus/ThemeToggle";
 import { AlertRulesDialog } from "@/components/nexus/AlertRulesDialog";
 import { StatusChip, SimBadge } from "@/components/nexus/StatusChip";
 import { EndpointForm } from "@/components/nexus/EndpointForm";
+import { NetworkTopology } from "@/components/nexus/NetworkTopology";
+import { RcaAssistantDrawer } from "@/components/nexus/RcaAssistantDrawer";
+import { buildTopologyGraph } from "@/lib/nexus/topology";
 import { getDashboard, saveEndpoint, setEnabled, deleteEndpoint, runNow, resolveAlert } from "@/lib/nexus/nexus.functions";
 import { availability, classify, downtimeInWindow, failureRate, fmt, formatDuration, latencyStats, packetLoss, type CheckType, type Window } from "@/lib/nexus/metrics";
 import type { EndpointInput } from "@/lib/nexus/validation";
@@ -78,6 +81,8 @@ type AlertRow = {
 type Alert = Data["alerts"][number];
 
 function Dashboard() {
+  const [viewMode, setViewMode] = useState<"list" | "topology">("list");
+  const [rcaTarget, setRcaTarget] = useState<string | null>(null);
   const [win, setWin] = useState<Window>("24h");
   const { data, isFetching } = useSuspenseQuery(dashQuery(win));
   const qc = useQueryClient();
@@ -302,7 +307,8 @@ function Dashboard() {
         </section>
 
         <section className="bg-background lg:col-span-8">
-          <div className="flex flex-wrap items-center justify-between gap-3 px-6 pt-5"><h2 className="font-display text-base font-medium">Endpoints</h2><span className="label-mono">{filteredRows.length} / {rows.length} registered</span></div>
+          <div className="flex flex-wrap items-center justify-between gap-3 px-6 pt-5"><div className="flex items-center gap-3"><h2 className="font-display text-base font-medium">Endpoints</h2><div className="flex border border-border" role="group" aria-label="View mode">{(["list", "topology"] as const).map((mode) => <button key={mode} type="button" aria-pressed={viewMode === mode} onClick={() => setViewMode(mode)} className={`px-2.5 py-1 font-mono text-[10px] uppercase ${viewMode === mode ? "bg-secondary text-foreground" : "text-muted-foreground hover:text-foreground"}`}>{mode} View</button>)}</div></div><span className="label-mono">{filteredRows.length} / {rows.length} registered</span></div>
+          {viewMode === "topology" ? <div className="p-4"><NetworkTopology endpoints={data.endpoints} measurements={data.measurements} alerts={alertRows.map((a) => ({ id: a.id, endpoint_id: a.endpoint_id, title: a.title, severity: a.severity.toLowerCase(), status: a.status, message: a.message, source: a.source }))} onSelectEndpoint={setInspect} onAcknowledge={(item) => { const row = alertRows.find((a) => a.id === item.id); if (row) acknowledgeRow(row); }} onInvestigateRca={(nodeId, endpointId) => setRcaTarget(endpointId ?? nodeId)} /></div> : <>
           <div className="flex flex-wrap items-center gap-3 px-6 pt-4">
             <label className="relative min-w-48 flex-1 sm:max-w-xs">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -345,6 +351,7 @@ function Dashboard() {
               </tbody>
             </table>
           </div>
+          </>}
         </section>
 
         <section className="bg-card p-6 lg:col-span-4">
@@ -416,11 +423,12 @@ function Dashboard() {
             <div className="flex flex-wrap gap-2">
               {selectedAlert.status === "active" && <Button size="sm" variant="outline" onClick={() => acknowledgeRow(selectedAlert)}>Acknowledge</Button>}
               {selectedAlert.status !== "resolved" && <Button size="sm" variant="outline" onClick={() => void resolveRow(selectedAlert)}>Resolve</Button>}
-              <Button size="sm" onClick={() => toast("RCA assistant is planned for v1.3.0.")}>Investigate with RCA</Button>
+              <Button size="sm" onClick={() => setRcaTarget(selectedAlert.endpoint_id)}>Investigate with RCA</Button>
             </div>
           </div>}
         </SheetContent>
       </Sheet>
+      <RcaAssistantDrawer open={!!rcaTarget} onClose={() => setRcaTarget(null)} target={rcaTarget} endpoints={data.endpoints} measurements={data.measurements} alerts={alertRows.map((a) => ({ id: a.id, endpoint_id: a.endpoint_id, title: a.title, severity: a.severity.toLowerCase(), status: a.status, message: a.message, source: a.source }))} topologyGraph={buildTopologyGraph(data.endpoints, data.measurements, alertRows.map((a) => ({ id: a.id, endpoint_id: a.endpoint_id, title: a.title, severity: a.severity.toLowerCase(), status: a.status, message: a.message, source: a.source })))} onInspect={(id) => { setRcaTarget(null); setInspect(id); }} onTopology={() => setViewMode("topology")} />
     </div>
   );
 }
