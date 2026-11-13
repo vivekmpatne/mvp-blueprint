@@ -396,7 +396,7 @@ function Dashboard() {
 
       <Sheet open={!!selected} onOpenChange={(o) => !o && setInspect(null)}>
         <SheetContent className="w-full overflow-y-auto border-border bg-card sm:max-w-2xl">
-          {selected && <Inspector row={selected} win={win} alerts={data.alerts} onNavigateTopology={navigateToTopology} onInvestigateRca={setRcaTarget} />}
+          {selected && <Inspector row={selected} win={win} alerts={data.alerts} onNavigateTopology={navigateToTopology} onInvestigateRca={(id) => { setRcaTarget(id); setInspect(null); }} />}
         </SheetContent>
       </Sheet>
 
