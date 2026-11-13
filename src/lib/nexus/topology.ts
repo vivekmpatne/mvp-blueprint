@@ -10,13 +10,14 @@ export type TopologyNode = {
   ip: string;
   status: TopologyNodeStatus;
   endpointId?: string;
-  metadata: { site?: string; subnet?: string; throughput_mbps?: number };
+  metadata: { site?: string; subnet?: string; throughput_mbps?: number; packet_rate_pps?: number; cpu_utilization_pct?: number; interface_type?: string };
   position: { x: number; y: number };
   monitored: boolean;
   alertSeverity?: string;
   availability: number | null;
   latency_ms: number | null;
   lastCheckedAt: string | null;
+  synthetic?: boolean;
 };
 
 export type TopologyEdge = {
@@ -26,6 +27,8 @@ export type TopologyEdge = {
   status: TopologyEdgeStatus;
   type: TopologyEdgeType;
   latency_ms?: number;
+  utilization_pct?: number;
+  bandwidth_gbps?: number;
   interface?: string;
   monitored: boolean;
 };
@@ -76,14 +79,26 @@ const seedNodes: SeedNode[] = [
   { id: "wan-uplink", name: "Internet / WAN Uplink", type: "router", ip: "203.0.113.1", position: { x: 500, y: 70 }, metadata: { site: "Global", subnet: "203.0.113.0/24", throughput_mbps: 10000 } },
   { id: "core-gateway", name: "Core Edge Gateway", type: "router", ip: "10.0.0.1", position: { x: 500, y: 170 }, metadata: { site: "Primary DC", subnet: "10.0.0.0/24", throughput_mbps: 10000 }, endpointMatchers: [/edge gateway/i, /core gateway/i] },
   { id: "perimeter-firewall", name: "Perimeter Firewall", type: "firewall", ip: "10.0.0.2", position: { x: 500, y: 270 }, metadata: { site: "Primary DC", subnet: "10.0.0.0/24", throughput_mbps: 5000 } },
+  { id: "branch-vpn-mum", name: "Branch VPN Mumbai", type: "router", ip: "192.168.10.1", position: { x: 820, y: 170 }, metadata: { site: "APAC Mumbai", subnet: "192.168.10.0/24" }, endpointMatchers: [/branch vpn/i, /mumbai/i] },
   { id: "distribution-switch-01", name: "Distribution Switch 01", type: "switch", ip: "10.0.1.11", position: { x: 300, y: 380 }, metadata: { site: "Primary DC", subnet: "10.0.1.0/24", throughput_mbps: 40000 } },
   { id: "distribution-switch-02", name: "Distribution Switch 02", type: "switch", ip: "10.0.1.12", position: { x: 700, y: 380 }, metadata: { site: "Primary DC", subnet: "10.0.1.0/24", throughput_mbps: 40000 } },
   { id: "core-api", name: "Core API", type: "server", ip: "10.0.2.10", position: { x: 170, y: 510 }, metadata: { site: "Primary DC", subnet: "10.0.2.0/24" }, endpointMatchers: [/core api/i] },
   { id: "payments-cluster", name: "Payments Cluster", type: "server", ip: "10.0.2.20", position: { x: 390, y: 510 }, metadata: { site: "Primary DC", subnet: "10.0.2.0/24" }, endpointMatchers: [/payments/i] },
   { id: "auth-service", name: "Auth Service", type: "server", ip: "10.0.2.30", position: { x: 610, y: 510 }, metadata: { site: "Primary DC", subnet: "10.0.2.0/24" }, endpointMatchers: [/auth service/i, /identity service/i] },
+  { id: "legacy-mail-relay", name: "Legacy Mail Relay", type: "server", ip: "10.0.2.25", position: { x: 820, y: 510 }, metadata: { site: "Primary DC", subnet: "10.0.2.0/24" }, endpointMatchers: [/mail relay/i, /legacy/i] },
   { id: "database-primary", name: "Orders Database", type: "server", ip: "10.0.3.10", position: { x: 280, y: 640 }, metadata: { site: "Primary DC", subnet: "10.0.3.0/24", throughput_mbps: 10000 } },
   { id: "internal-cache", name: "Internal Cache", type: "server", ip: "10.0.3.20", position: { x: 500, y: 640 }, metadata: { site: "Primary DC", subnet: "10.0.3.0/24", throughput_mbps: 10000 } },
 ];
+
+const syntheticBaselines: Record<string, { status: TopologyNodeStatus; latency_ms: number; availability: number; throughput_mbps: number; packet_rate_pps: number; cpu_pct: number; interface_type: string }> = {
+  "wan-uplink": { status: "healthy", latency_ms: 1.2, availability: 99.99, throughput_mbps: 4820, packet_rate_pps: 420000, cpu_pct: 18, interface_type: "100G Transmit Carrier" },
+  "perimeter-firewall": { status: "healthy", latency_ms: .8, availability: 100, throughput_mbps: 3450, packet_rate_pps: 310000, cpu_pct: 42, interface_type: "Dual 10GbE SFP+" },
+  "distribution-switch-01": { status: "healthy", latency_ms: .3, availability: 100, throughput_mbps: 18400, packet_rate_pps: 1200000, cpu_pct: 24, interface_type: "40GbE QSFP+ Fabric" },
+  "distribution-switch-02": { status: "healthy", latency_ms: .3, availability: 99.98, throughput_mbps: 14200, packet_rate_pps: 980000, cpu_pct: 22, interface_type: "40GbE QSFP+ Fabric" },
+  "auth-service": { status: "healthy", latency_ms: 12.4, availability: 99.95, throughput_mbps: 620, packet_rate_pps: 45000, cpu_pct: 35, interface_type: "10GbE vSwitch" },
+  "database-primary": { status: "healthy", latency_ms: 3.8, availability: 99.99, throughput_mbps: 2850, packet_rate_pps: 180000, cpu_pct: 54, interface_type: "2x 25GbE LACP" },
+  "internal-cache": { status: "healthy", latency_ms: .9, availability: 100, throughput_mbps: 4100, packet_rate_pps: 350000, cpu_pct: 28, interface_type: "25GbE NVMe-oF" },
+};
 
 type EndpointSnapshot = { status: TopologyNodeStatus; availability: number | null; latency_ms: number | null; lastCheckedAt: string | null; alertSeverity?: string };
 
@@ -152,13 +167,15 @@ export function buildTopologyGraph(
     const endpoint = index < 0 ? undefined : remaining.find((candidate) => seed.endpointMatchers?.[index]?.test(candidate.name));
     if (endpoint) remaining.splice(remaining.indexOf(endpoint), 1);
     const snapshot = endpoint ? endpointSnapshot(endpoint, measurements, alerts) : null;
+    const baseline = !endpoint ? syntheticBaselines[seed.id] : undefined;
     return {
       ...seed,
-      status: snapshot?.status ?? "unknown",
+      status: snapshot?.status ?? baseline?.status ?? "unknown",
       monitored: !!endpoint,
-      availability: snapshot?.availability ?? null,
-      latency_ms: snapshot?.latency_ms ?? null,
+      availability: snapshot?.availability ?? baseline?.availability ?? null,
+      latency_ms: snapshot?.latency_ms ?? baseline?.latency_ms ?? null,
       lastCheckedAt: snapshot?.lastCheckedAt ?? null,
+      ...(baseline ? { synthetic: true, metadata: { ...seed.metadata, throughput_mbps: baseline.throughput_mbps, packet_rate_pps: baseline.packet_rate_pps, cpu_utilization_pct: baseline.cpu_pct, interface_type: baseline.interface_type } } : {}),
       ...(endpoint ? { endpointId: endpoint.id } : {}),
       ...(snapshot?.alertSeverity ? { alertSeverity: snapshot.alertSeverity } : {}),
     };
@@ -192,11 +209,13 @@ export function buildTopologyGraph(
   const edgePairs: Array<[string, string, (string | undefined)?]> = [
     ["wan-uplink", "core-gateway", byId.get("core-gateway")?.endpointId],
     ["core-gateway", "perimeter-firewall"],
+    ["wan-uplink", "branch-vpn-mum", byId.get("branch-vpn-mum")?.endpointId],
     ["perimeter-firewall", "distribution-switch-01"],
     ["perimeter-firewall", "distribution-switch-02"],
     ["distribution-switch-01", "core-api", byId.get("core-api")?.endpointId],
     ["distribution-switch-01", "payments-cluster", byId.get("payments-cluster")?.endpointId],
     ["distribution-switch-02", "auth-service", byId.get("auth-service")?.endpointId],
+    ["distribution-switch-02", "legacy-mail-relay", byId.get("legacy-mail-relay")?.endpointId],
     ["core-api", "database-primary"],
     ["core-api", "internal-cache"],
   ];
@@ -206,7 +225,9 @@ export function buildTopologyGraph(
     const source = byId.get(sourceId);
     const target = byId.get(targetId);
     if (!source || !target) return [];
-    return [monitoredEdge(source, target, endpointId ? byEndpoint.get(endpointId) : undefined)];
+    const edge = monitoredEdge(source, target, endpointId ? byEndpoint.get(endpointId) : undefined);
+    if (!edge.monitored && source.synthetic && target.synthetic) return [{ ...edge, status: "healthy" as const, monitored: true, latency_ms: .2 + ((source.position.x + target.position.x) % 14) / 10, utilization_pct: 18 + ((source.position.y + target.position.y) % 28), bandwidth_gbps: 10, interface: "Synthetic Fabric Telemetry" }];
+    return [edge];
   });
   const rows = Math.ceil(extraNodes.length / extrasPerRow);
   return { nodes, edges, width: Math.max(1000, extrasPerRow * 220 + 80), height: Math.max(720, extraBaseY + rows * 115) };

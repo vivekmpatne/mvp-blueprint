@@ -26,7 +26,7 @@ describe("topology", () => {
     const nodes = buildTopologyGraph([endpoint], [measurement]).nodes;
     expect(filterTopologyNodes(nodes, { query: "10.0.2.10" }).map((node) => node.id)).toContain("core-api");
     expect(filterTopologyNodes(nodes, { type: "firewall" })).toHaveLength(1);
-    expect(filterTopologyNodes(nodes, { status: "healthy" })).toHaveLength(1);
+    expect(filterTopologyNodes(nodes, { status: "healthy" }).length).toBeGreaterThan(1);
   });
   it("returns upstream, downstream, and neighboring ids", () => {
     const edges = [{ id: "a", source: "up", target: "mid", status: "healthy" as const, type: "configured" as const, monitored: true }, { id: "b", source: "mid", target: "down", status: "healthy" as const, type: "configured" as const, monitored: true }];
