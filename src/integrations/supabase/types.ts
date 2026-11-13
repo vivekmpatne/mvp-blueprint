@@ -14,7 +14,151 @@ export type Database = {
   }
   public: {
     Tables: {
-      [_ in never]: never
+      alerts: {
+        Row: {
+          created_at: string
+          endpoint_id: string
+          id: string
+          message: string
+          resolved_at: string | null
+          severity: string
+          status: string
+          type: string
+        }
+        Insert: {
+          created_at?: string
+          endpoint_id: string
+          id?: string
+          message: string
+          resolved_at?: string | null
+          severity: string
+          status?: string
+          type: string
+        }
+        Update: {
+          created_at?: string
+          endpoint_id?: string
+          id?: string
+          message?: string
+          resolved_at?: string | null
+          severity?: string
+          status?: string
+          type?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "alerts_endpoint_id_fkey"
+            columns: ["endpoint_id"]
+            isOneToOne: false
+            referencedRelation: "endpoints"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      endpoints: {
+        Row: {
+          check_target: string | null
+          check_type: string
+          created_at: string
+          enabled: boolean
+          host: string
+          id: string
+          interval_seconds: number
+          last_checked_at: string | null
+          latency_threshold_ms: number
+          loss_threshold_pct: number
+          name: string
+          scenario: string
+          source_mode: string
+          timeout_ms: number
+          updated_at: string
+        }
+        Insert: {
+          check_target?: string | null
+          check_type: string
+          created_at?: string
+          enabled?: boolean
+          host: string
+          id?: string
+          interval_seconds?: number
+          last_checked_at?: string | null
+          latency_threshold_ms?: number
+          loss_threshold_pct?: number
+          name: string
+          scenario?: string
+          source_mode?: string
+          timeout_ms?: number
+          updated_at?: string
+        }
+        Update: {
+          check_target?: string | null
+          check_type?: string
+          created_at?: string
+          enabled?: boolean
+          host?: string
+          id?: string
+          interval_seconds?: number
+          last_checked_at?: string | null
+          latency_threshold_ms?: number
+          loss_threshold_pct?: number
+          name?: string
+          scenario?: string
+          source_mode?: string
+          timeout_ms?: number
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      measurements: {
+        Row: {
+          check_type: string
+          endpoint_id: string
+          error_code: string | null
+          id: string
+          latency_ms: number | null
+          packets_lost: number | null
+          packets_received: number | null
+          packets_sent: number | null
+          source_mode: string
+          success: boolean
+          timestamp: string
+        }
+        Insert: {
+          check_type: string
+          endpoint_id: string
+          error_code?: string | null
+          id?: string
+          latency_ms?: number | null
+          packets_lost?: number | null
+          packets_received?: number | null
+          packets_sent?: number | null
+          source_mode: string
+          success: boolean
+          timestamp?: string
+        }
+        Update: {
+          check_type?: string
+          endpoint_id?: string
+          error_code?: string | null
+          id?: string
+          latency_ms?: number | null
+          packets_lost?: number | null
+          packets_received?: number | null
+          packets_sent?: number | null
+          source_mode?: string
+          success?: boolean
+          timestamp?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "measurements_endpoint_id_fkey"
+            columns: ["endpoint_id"]
+            isOneToOne: false
+            referencedRelation: "endpoints"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
     }
     Views: {
       [_ in never]: never
