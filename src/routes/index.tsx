@@ -17,7 +17,7 @@ import { EndpointForm } from "@/components/nexus/EndpointForm";
 import { NetworkTopology } from "@/components/nexus/NetworkTopology";
 import { RcaAssistantDrawer } from "@/components/nexus/RcaAssistantDrawer";
 import { buildTopologyGraph } from "@/lib/nexus/topology";
-import { getDashboard, saveEndpoint, setEnabled, deleteEndpoint, runNow, resolveAlert } from "@/lib/nexus/nexus.functions";
+import { getDashboard, saveEndpoint, setEnabled, deleteEndpoint, runNow, resolveAlert, seedSyntheticFleet } from "@/lib/nexus/nexus.functions";
 import { availability, classify, downtimeInWindow, failureRate, fmt, formatDuration, latencyStats, packetLoss, type CheckType, type Window } from "@/lib/nexus/metrics";
 import type { EndpointInput } from "@/lib/nexus/validation";
 import {
@@ -282,6 +282,7 @@ function Dashboard() {
           </div>
           <span className="label-mono w-28 text-right">{isFetching ? "Syncing…" : <SyncTime iso={data.serverTime} />}</span>
           <Button size="sm" variant="outline" onClick={async () => { await runNow(); refresh(); toast("Probe cycle complete"); }}><RefreshCw className="size-3.5" />Probe now</Button>
+          <Button size="sm" variant="outline" onClick={async () => { try { toast.info("Seeding synthetic endpoints and historical telemetry..."); const result = await seedSyntheticFleet(); await qc.invalidateQueries({ queryKey: ["dashboard"] }); toast.success(`Fleet ready: ${result.total} endpoints`); } catch (error) { toast.error((error as Error).message); } }}>⚡ Seed Fleet (50+)</Button>
           <Button size="sm" onClick={() => { setEditing(null); setFormOpen(true); }}><Plus className="size-3.5" />Endpoint</Button>
         </div>
       </header>

@@ -2,8 +2,21 @@ import { describe, expect, it } from "vitest";
 import { availability, latencyStats, packetLoss, failureRate, classify, downtimeInWindow, formatDuration, type Measurement } from "./metrics";
 import { simulate } from "./simulation";
 import { isForbiddenHost } from "./validation";
+import { SYNTHETIC_50_FLEET } from "./seedCatalog";
 
 const m = (o: Partial<Measurement>): Measurement => ({ timestamp: "", check_type: "http", success: true, latency_ms: 10, packets_sent: null, packets_received: null, packets_lost: null, error_code: null, source_mode: "live", ...o });
+
+describe("Synthetic Fleet Catalog", () => {
+  it("contains at least 50 unique simulation endpoints with valid scenarios", () => {
+    expect(SYNTHETIC_50_FLEET.length).toBeGreaterThanOrEqual(50);
+    expect(new Set(SYNTHETIC_50_FLEET.map((endpoint) => endpoint.host)).size).toBe(SYNTHETIC_50_FLEET.length);
+    for (const endpoint of SYNTHETIC_50_FLEET) {
+      expect(["icmp", "tcp", "http"]).toContain(endpoint.check_type);
+      expect(["steady", "latency_spike", "packet_drop", "outage"]).toContain(endpoint.scenario);
+      expect(endpoint.source_mode).toBe("simulation");
+    }
+  });
+});
 
 describe("telemetry rules", () => {
   it("availability is N/A with no checks", () => expect(availability([])).toBeNull());

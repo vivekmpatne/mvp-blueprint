@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { endpointInput } from "./validation";
+import { SYNTHETIC_50_FLEET } from "./seedCatalog";
 
 const db = async () => (await import("@/integrations/supabase/client.server")).supabaseAdmin;
 
@@ -21,14 +22,15 @@ export const getDashboard = createServerFn({ method: "GET" })
     } catch (error) {
       if (process.env["NODE_ENV"] !== "development" || process.env["SUPABASE_SERVICE_ROLE_KEY"]) throw error;
       const now = new Date().toISOString();
-      const endpoints = [
-        { id: "demo-ep-1", name: "Core API (HTTP)", host: "api.nexus.sim", check_type: "http", check_target: "https://example.com", interval_seconds: 60, timeout_ms: 3000, enabled: true, source_mode: "simulation", scenario: "steady", latency_threshold_ms: 150, loss_threshold_pct: 10, last_checked_at: now, created_at: now },
-        { id: "demo-ep-2", name: "Payments Cluster", host: "pay-core.nexus.sim", check_type: "tcp", check_target: "443", interval_seconds: 60, timeout_ms: 3000, enabled: true, source_mode: "simulation", scenario: "latency_spike", latency_threshold_ms: 150, loss_threshold_pct: 10, last_checked_at: now, created_at: now },
-        { id: "demo-ep-3", name: "Legacy Mail Relay", host: "mx-legacy.nexus.sim", check_type: "tcp", check_target: "25", interval_seconds: 60, timeout_ms: 3000, enabled: true, source_mode: "simulation", scenario: "outage", latency_threshold_ms: 150, loss_threshold_pct: 10, last_checked_at: now, created_at: now },
-      ];
+      const endpoints = SYNTHETIC_50_FLEET.map((endpoint, index) => ({ id: `demo-ep-${index + 1}`, ...endpoint, last_checked_at: now, created_at: now }));
       return { endpoints, measurements: [], alerts: [{ id: "demo-alert-1", endpoint_id: "demo-ep-3", type: "connectivity", severity: "critical", message: "Host unreachable: 0.0% availability", status: "active", created_at: now, resolved_at: null }], serverTime: now };
     }
   });
+
+export const seedSyntheticFleet = createServerFn({ method: "POST" }).handler(async () => {
+  const { seedFleet } = await import("./seed");
+  return seedFleet();
+});
 
 export const saveEndpoint = createServerFn({ method: "POST" })
   .inputValidator(z.object({ id: z.string().uuid().nullable(), values: endpointInput }))
