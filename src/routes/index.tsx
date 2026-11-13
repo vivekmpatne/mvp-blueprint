@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { queryOptions, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { Plus, RefreshCw, Pause, Play, Pencil, Trash2 } from "lucide-react";
 import { Area, AreaChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
@@ -79,7 +79,7 @@ function Dashboard() {
               <button key={w} onClick={() => setWin(w)} className={`px-3 py-1 font-mono text-xs ${win === w ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}>{w}</button>
             ))}
           </div>
-          <span className="label-mono w-28 text-right">{isFetching ? "Syncing…" : `Sync ${new Date(data.serverTime).toLocaleTimeString()}`}</span>
+          <span className="label-mono w-28 text-right">{isFetching ? "Syncing…" : <SyncTime iso={data.serverTime} />}</span>
           <Button size="sm" variant="outline" onClick={async () => { await runNow(); refresh(); toast("Probe cycle complete"); }}><RefreshCw className="size-3.5" />Probe now</Button>
           <Button size="sm" onClick={() => { setEditing(null); setFormOpen(true); }}><Plus className="size-3.5" />Endpoint</Button>
         </div>
@@ -166,6 +166,11 @@ function Dashboard() {
   );
 }
 
+function SyncTime({ iso }: { iso: string }) {
+  const [txt, setTxt] = useState("Live");
+  useEffect(() => setTxt(`Sync ${new Date(iso).toLocaleTimeString()}`), [iso]);
+  return <>{txt}</>;
+}
 function Kpi({ label, value, tone }: { label: string; value: number; tone: string }) {
   return <div><div className="label-mono">{label}</div><div className={`mt-1 font-mono text-4xl ${tone}`}>{value}</div></div>;
 }
