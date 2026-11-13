@@ -28,3 +28,9 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## NEXUS architecture
+- All DB access goes through server functions in `src/lib/nexus/nexus.functions.ts` using the admin client; tables have RLS with no policies (app has no login yet), so the browser never touches tables directly.
+- Probing runs server-side from a once-a-minute managed schedule hitting `/api/public/jobs/probe`; it must never depend on an open browser.
+- Telemetry rules (availability, latency over successes, ICMP-only packet loss, TCP/HTTP failure rate) live in `src/lib/nexus/metrics.ts` and are covered by `metrics.test.ts`; keep them pure.
+- Live ICMP is impossible on the edge runtime; ICMP endpoints run in labelled simulation mode.
