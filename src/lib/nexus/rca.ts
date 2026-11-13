@@ -5,6 +5,23 @@ export type TimelineEvent = { id: string; timestamp: string; relativeOffset: str
 export type ImpactedNode = { id: string; name: string; type: string; role: "origin" | "downstream" | "correlated"; status: string };
 export type RankedCause = { id: string; rank: number; title: string; confidence: RcaConfidence; summary: string; supportingEvidence: string[]; contradictoryOrGaps: string[]; affectedComponents: string[]; recommendedChecks: string[] };
 export type RcaInvestigation = { id: string; targetId: string; targetName: string; targetType: string; triggeredAt: string; incidentSummary: string; impactOverview: { blastRadiusCount: number; nodes: ImpactedNode[]; summary: string }; timeline: TimelineEvent[]; rankedCauses: RankedCause[]; dataGaps: string[]; retentionNotice: string };
+export function generatePostmortemReport(investigation: RcaInvestigation): { markdown: string; json: string } {
+  const primary = investigation.rankedCauses[0];
+  const markdown = [
+    `# Incident Post-Mortem: ${investigation.targetName}`, "",
+    `- Status: ${investigation.incidentSummary ? "Investigated" : "Insufficient evidence"}`,
+    `- Severity: ${primary?.confidence ?? "uncertain"}`, `- Incident timestamp: ${investigation.triggeredAt}`, "",
+    "## Incident Summary", investigation.incidentSummary,
+    primary ? `\nPrimary hypothesis: ${primary.title} (${primary.confidence} confidence). ${primary.summary}` : "\nNo cause could be ranked from available evidence.", "",
+    "## Event Timeline", "| Timestamp | Component | Observed Event | Severity | Offset |", "|---|---|---|---|---|",
+    ...(investigation.timeline.length ? investigation.timeline.map((event) => `| ${event.timestamp} | ${event.entityName} | ${event.description.replaceAll("|", "\\|")} | ${event.severity} | ${event.relativeOffset} |`) : ["| — | — | No timestamped observations | uncertain | — |"]), "",
+    "## Blast Radius", investigation.impactOverview.summary,
+    ...investigation.impactOverview.nodes.map((node) => `- ${node.role}: ${node.name} (${node.status})`), "",
+    "## Recommended Remediation Steps", ...(investigation.rankedCauses.flatMap((cause) => cause.recommendedChecks).length ? [...new Set(investigation.rankedCauses.flatMap((cause) => cause.recommendedChecks))].map((check) => `- [ ] ${check}`) : ["- [ ] Gather additional telemetry before remediation."]), "",
+    "## Data Gaps", ...investigation.dataGaps.map((gap) => `- ${gap}`), "", investigation.retentionNotice,
+  ].join("\n");
+  return { markdown, json: JSON.stringify(investigation, null, 2) };
+}
 type Alert = TopologyAlert & { created_at?: string };
 
 export function getAllUpstreamNodeIds(nodeId: string, edges: Array<{ source: string; target: string }>): Set<string> {

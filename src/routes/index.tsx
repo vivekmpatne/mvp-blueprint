@@ -83,6 +83,7 @@ type Alert = Data["alerts"][number];
 function Dashboard() {
   const [viewMode, setViewMode] = useState<"list" | "topology">("list");
   const [rcaTarget, setRcaTarget] = useState<string | null>(null);
+  const [focusedTopologyNode, setFocusedTopologyNode] = useState<string | null>(null);
   const [win, setWin] = useState<Window>("24h");
   const { data, isFetching } = useSuspenseQuery(dashQuery(win));
   const qc = useQueryClient();
@@ -99,6 +100,7 @@ function Dashboard() {
   const [selectedAlertId, setSelectedAlertId] = useState<string | null>(null);
   const smartAlertsRef = useRef<SmartAlert[]>([]);
   const refresh = () => qc.invalidateQueries({ queryKey: ["dashboard"] });
+  const navigateToTopology = (endpointId?: string, nodeId?: string) => { setViewMode("topology"); setFocusedTopologyNode(nodeId ?? endpointId ?? null); setSelectedAlertId(null); setInspect(null); };
 
   useEffect(() => {
     const storedRules = readAlertRules();
@@ -308,7 +310,7 @@ function Dashboard() {
 
         <section className="bg-background lg:col-span-8">
           <div className="flex flex-wrap items-center justify-between gap-3 px-6 pt-5"><div className="flex items-center gap-3"><h2 className="font-display text-base font-medium">Endpoints</h2><div className="flex border border-border" role="group" aria-label="View mode">{(["list", "topology"] as const).map((mode) => <button key={mode} type="button" aria-pressed={viewMode === mode} onClick={() => setViewMode(mode)} className={`px-2.5 py-1 font-mono text-[10px] uppercase ${viewMode === mode ? "bg-secondary text-foreground" : "text-muted-foreground hover:text-foreground"}`}>{mode} View</button>)}</div></div><span className="label-mono">{filteredRows.length} / {rows.length} registered</span></div>
-          {viewMode === "topology" ? <div className="p-4"><NetworkTopology endpoints={data.endpoints} measurements={data.measurements} alerts={alertRows.map((a) => ({ id: a.id, endpoint_id: a.endpoint_id, title: a.title, severity: a.severity.toLowerCase(), status: a.status, message: a.message, source: a.source }))} onSelectEndpoint={setInspect} onAcknowledge={(item) => { const row = alertRows.find((a) => a.id === item.id); if (row) acknowledgeRow(row); }} onInvestigateRca={(nodeId, endpointId) => setRcaTarget(endpointId ?? nodeId)} /></div> : <>
+          {viewMode === "topology" ? <div className="p-4"><NetworkTopology endpoints={data.endpoints} measurements={data.measurements} alerts={alertRows.map((a) => ({ id: a.id, endpoint_id: a.endpoint_id, title: a.title, severity: a.severity.toLowerCase(), status: a.status, message: a.message, source: a.source }))} onSelectEndpoint={setInspect} selectedNodeId={focusedTopologyNode} onSelectNode={setFocusedTopologyNode} onAcknowledge={(item) => { const row = alertRows.find((a) => a.id === item.id); if (row) acknowledgeRow(row); }} onInvestigateRca={(nodeId, endpointId) => setRcaTarget(endpointId ?? nodeId)} /></div> : <>
           <div className="flex flex-wrap items-center gap-3 px-6 pt-4">
             <label className="relative min-w-48 flex-1 sm:max-w-xs">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -378,6 +380,8 @@ function Dashboard() {
                 <div className="mt-2 flex items-center gap-3">
                   <span className="font-mono text-[10px] text-muted-foreground">{new Date(alert.created_at).toLocaleString()}</span>
                   <button type="button" onClick={() => setSelectedAlertId(alert.id)} className="ml-auto label-mono hover:text-foreground">Details</button>
+                  <button type="button" onClick={() => navigateToTopology(alert.endpoint_id)} className="label-mono text-muted-foreground hover:text-foreground">Topology</button>
+                  {alert.status === "active" && <button type="button" onClick={() => setRcaTarget(alert.endpoint_id)} className="label-mono text-primary hover:text-foreground">Investigate</button>}
                   {alert.status === "active" && <button type="button" onClick={() => acknowledgeRow(alert)} className="label-mono text-primary hover:text-foreground">Acknowledge</button>}
                   {alert.status !== "resolved" && <button type="button" onClick={() => void resolveRow(alert)} className="label-mono text-muted-foreground hover:text-foreground">Resolve</button>}
                 </div>
@@ -392,7 +396,7 @@ function Dashboard() {
 
       <Sheet open={!!selected} onOpenChange={(o) => !o && setInspect(null)}>
         <SheetContent className="w-full overflow-y-auto border-border bg-card sm:max-w-2xl">
-          {selected && <Inspector row={selected} win={win} alerts={data.alerts} />}
+          {selected && <Inspector row={selected} win={win} alerts={data.alerts} onNavigateTopology={navigateToTopology} onInvestigateRca={setRcaTarget} />}
         </SheetContent>
       </Sheet>
 
@@ -423,6 +427,7 @@ function Dashboard() {
             <div className="flex flex-wrap gap-2">
               {selectedAlert.status === "active" && <Button size="sm" variant="outline" onClick={() => acknowledgeRow(selectedAlert)}>Acknowledge</Button>}
               {selectedAlert.status !== "resolved" && <Button size="sm" variant="outline" onClick={() => void resolveRow(selectedAlert)}>Resolve</Button>}
+              <Button size="sm" variant="outline" onClick={() => navigateToTopology(selectedAlert.endpoint_id)}>View in Topology</Button>
               <Button size="sm" onClick={() => setRcaTarget(selectedAlert.endpoint_id)}>Investigate with RCA</Button>
             </div>
           </div>}
@@ -497,7 +502,7 @@ function incidentCause(alert: Alert, measurements: Data["measurements"], endTime
   return alert.message;
 }
 
-function Inspector({ row, win, alerts }: { row: { ep: Ep; ms: Data["measurements"]; avail: number | null; lat: ReturnType<typeof latencyStats>; loss: number | null; fail: number | null; status: ReturnType<typeof classify> }; win: Window; alerts: Data["alerts"] }) {
+function Inspector({ row, win, alerts, onNavigateTopology, onInvestigateRca }: { row: { ep: Ep; ms: Data["measurements"]; avail: number | null; lat: ReturnType<typeof latencyStats>; loss: number | null; fail: number | null; status: ReturnType<typeof classify> }; win: Window; alerts: Data["alerts"]; onNavigateTopology?: (id: string) => void; onInvestigateRca?: (id: string) => void }) {
   const { ep, ms } = row;
   const now = Date.now();
   const windowStart = now - { "1h": 3600e3, "24h": 86400e3, "7d": 7 * 86400e3 }[win];
@@ -530,7 +535,7 @@ function Inspector({ row, win, alerts }: { row: { ep: Ep; ms: Data["measurements
   return (
     <div className="space-y-6 px-4 pb-8">
       <SheetHeader className="px-0">
-        <div className="flex flex-wrap items-start justify-between gap-3">{exportMenu}<span className="label-mono">{ms.length} records · {win}</span></div>
+        <div className="flex flex-wrap items-start justify-between gap-3">{exportMenu}<Button size="sm" variant="outline" onClick={() => onNavigateTopology?.(ep.id)}>View in Topology</Button><Button size="sm" variant="outline" onClick={() => onInvestigateRca?.(ep.id)}>Investigate with RCA</Button><span className="label-mono">{ms.length} records · {win}</span></div>
         <div className="flex items-center gap-2"><StatusChip status={row.status} />{ep.source_mode === "simulation" && <SimBadge />}</div>
         <SheetTitle className="font-display text-2xl">{ep.name}</SheetTitle>
         <p className="font-mono text-xs text-muted-foreground">{ep.check_type.toUpperCase()} · {ep.host}{ep.check_target ? ` · ${ep.check_target}` : ""} · every {ep.interval_seconds}s · timeout {ep.timeout_ms}ms{ep.source_mode === "simulation" ? ` · scenario ${ep.scenario}` : ""}</p>
