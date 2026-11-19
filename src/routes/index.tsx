@@ -335,7 +335,7 @@ function Dashboard() {
                 {filteredRows.map(({ ep, status, avail, lat, loss, fail }) => (
                   <tr key={ep.id} className="cursor-pointer border-b border-border hover:bg-card" onClick={() => setInspect(ep.id)}>
                     <td className="py-3 pl-6 pr-4"><StatusChip status={status} /></td>
-                    <td className="px-4 py-3"><div className="font-medium">{ep.name}</div><div className="font-mono text-xs text-muted-foreground">{ep.host}{ep.check_type === "tcp" ? `:${ep.check_target}` : ep.check_type === "http" ? ep.check_target : ""}{ep.source_mode === "simulation" && " · sim"}</div></td>
+                    <td className="px-4 py-3"><div className="font-medium">{ep.name}</div><div className="font-mono text-xs text-muted-foreground">{ep.check_type === "http" ? (ep.source_mode === "simulation" ? `${ep.host}:${(ep.check_target ?? "").split(":").pop()}` : ep.check_target) : ep.check_type === "tcp" ? `${ep.host}:${ep.check_target}` : ep.host}{ep.source_mode === "simulation" && " · sim"}</div></td>
                     <td className="px-4 py-3 font-mono text-xs uppercase text-accent">{ep.check_type}</td>
                     <td className="px-4 py-3 font-mono">{fmt(avail, 2, "%")}</td>
                     <td className="px-4 py-3 font-mono">{fmt(lat.avg, 1, " ms")}</td>
